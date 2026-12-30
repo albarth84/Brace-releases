@@ -105,5 +105,6 @@ jobs:
           read -r v _ < versione.txt || true
           read -r m _ < versione-mac.txt || true
           [ "$REF" = "v$v" ] && [ "$v" = "$m" ] || { echo "Versioni diverse: tag $REF, Windows $v, Mac $m"; exit 1; }
-          awk -v v="$v" '/^## /{dentro=($2==v);next} dentro' CHANGELOG.md > note.md
+          tr -d '\r' < CHANGELOG.md | awk -v v="$v" '/^## /{dentro=($2==v);next} dentro' > note.md
+          [ -s note.md ] || { echo "Mancano le novità di $v"; exit 1; }
           gh release create "v$v" Brace-Setup.exe versione.txt Brace-Mac.zip versione-mac.txt -R "$GITHUB_REPOSITORY" --title "Brace $v" --notes-file note.md --latest
