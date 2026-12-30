@@ -1,4 +1,4 @@
-# Compila Brace dal repository privato, lo collauda su Windows e, se richiesto, pubblica la release.
+# Compila Brace dal repository privato, lo collauda su Windows e Mac e, se richiesto, pubblica la release.
 # Gira qui perché i minuti di Actions sono gratuiti nei repository pubblici. Solo avvio manuale.
 # Segreto: SOURCE_SSH_KEY, chiave di sola lettura del repository privato.
 name: compila
@@ -16,7 +16,7 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows:
@@ -41,21 +41,69 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: prove
+          name: prove-windows
           path: |
             dist/prove/*.png
             dist/prove/connessioni.txt
           retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pacchetto-windows
+          path: |
+            dist/Brace-Setup.exe
+            dist/versione.txt
+            CHANGELOG.md
+          retention-days: 7
+
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: albarth84/Brace
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.SOURCE_SSH_KEY }}
+          persist-credentials: false
+      - name: Compilazione
+        run: mac/build.sh
+      - name: Collaudo
+        run: mac/prova.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prove-mac
+          path: |
+            dist-mac/prove/*.png
+            dist-mac/prove/connessioni.txt
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pacchetto-mac
+          path: |
+            dist-mac/Brace-Mac.zip
+            dist-mac/versione-mac.txt
+          retention-days: 7
+
+  pubblica:
+    if: inputs.pubblica
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pacchetto-*
+          merge-multiple: true
       - name: Pubblicazione
-        if: inputs.pubblica
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           REF: ${{ inputs.ref }}
         run: |
-          $v = (Get-Content dist\versione.txt).Split(' ')[0]
-          if ($env:REF -ne "v$v") { throw "Il tag $env:REF non corrisponde alla versione $v" }
-          $testo = [IO.File]::ReadAllText("$pwd\CHANGELOG.md")
-          $note = [regex]::Match($testo, "(?ms)^## $([regex]::Escape($v))\b[^\n]*\n(.*?)(?=^## |\z)").Groups[1].Value.Trim()
-          [IO.File]::WriteAllText("$pwd\dist\note.md", $note)
-          gh release create "v$v" dist\Brace-Setup.exe dist\versione.txt -R $env:GITHUB_REPOSITORY --title "Brace $v" --notes-file dist\note.md --latest
+          mv dist/* . 2>/dev/null || true
+          read -r v _ < versione.txt || true
+          read -r m _ < versione-mac.txt || true
+          [ "$REF" = "v$v" ] && [ "$v" = "$m" ] || { echo "Versioni diverse: tag $REF, Windows $v, Mac $m"; exit 1; }
+          awk -v v="$v" '/^## /{dentro=($2==v);next} dentro' CHANGELOG.md > note.md
+          gh release create "v$v" Brace-Setup.exe versione.txt Brace-Mac.zip versione-mac.txt -R "$GITHUB_REPOSITORY" --title "Brace $v" --notes-file note.md --latest
