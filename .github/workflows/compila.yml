@@ -14,6 +14,11 @@ on:
         description: Pubblica la release (ref deve essere un tag vX.Y.Z)
         type: boolean
         default: false
+      mac:
+        description: Mac su cui provare (gli Apple Silicon a volte sono esauriti)
+        type: choice
+        options: [macos-latest, macos-26-intel]
+        default: macos-latest
 
 permissions:
   contents: read
@@ -56,7 +61,7 @@ jobs:
           retention-days: 7
 
   mac:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.mac }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
