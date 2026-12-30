@@ -1,0 +1,61 @@
+# Compila Brace dal repository privato, lo collauda su Windows e, se richiesto, pubblica la release.
+# Gira qui perché i minuti di Actions sono gratuiti nei repository pubblici. Solo avvio manuale.
+# Segreto: SOURCE_SSH_KEY, chiave di sola lettura del repository privato.
+name: compila
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Ramo, tag o commit di Brace
+        required: true
+        default: main
+      pubblica:
+        description: Pubblica la release (ref deve essere un tag vX.Y.Z)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: albarth84/Brace
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.SOURCE_SSH_KEY }}
+          persist-credentials: false
+      - name: Inno Setup
+        shell: pwsh
+        run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --version=6.7.1 -y --no-progress }
+      - name: Compilazione
+        shell: powershell
+        run: .\build.ps1 -Installer
+      - name: Collaudo
+        shell: pwsh
+        run: .\prove\prova.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prove
+          path: |
+            dist/prove/*.png
+            dist/prove/connessioni.txt
+          retention-days: 7
+      - name: Pubblicazione
+        if: inputs.pubblica
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+        run: |
+          $v = (Get-Content dist\versione.txt).Split(' ')[0]
+          if ($env:REF -ne "v$v") { throw "Il tag $env:REF non corrisponde alla versione $v" }
+          $testo = [IO.File]::ReadAllText("$pwd\CHANGELOG.md")
+          $note = [regex]::Match($testo, "(?ms)^## $([regex]::Escape($v))\b[^\n]*\n(.*?)(?=^## |\z)").Groups[1].Value.Trim()
+          [IO.File]::WriteAllText("$pwd\dist\note.md", $note)
+          gh release create "v$v" dist\Brace-Setup.exe dist\versione.txt -R $env:GITHUB_REPOSITORY --title "Brace $v" --notes-file dist\note.md --latest
